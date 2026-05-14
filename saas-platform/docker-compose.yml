@@ -1,0 +1,89 @@
+services:
+  saas-mysql:
+    image: mysql:8.0
+    container_name: saas-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root_pass
+      MYSQL_DATABASE: saas_platform
+      MYSQL_USER: saas_user
+      MYSQL_PASSWORD: saas_pass
+    volumes:
+      - saas-mysql-data:/var/lib/mysql
+    ports:
+      - "3307:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot_pass"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - saas-network
+
+  saas-api:
+    build:
+      context: ./saas-api
+      dockerfile: Dockerfile
+    container_name: saas-api
+    env_file: ./saas-api/.env
+    environment:
+      DB_HOST: saas-mysql
+      DB_PORT: 3306
+    ports:
+      - "3100:3000"
+    depends_on:
+      saas-mysql:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - saas-network
+
+  saas-portal:
+    build:
+      context: ./saas-portal
+      dockerfile: Dockerfile
+    container_name: saas-portal
+    ports:
+      - "3300:80"
+    depends_on:
+      saas-api:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - saas-network
+
+  deployment-agent:
+    build:
+      context: ./deployment-agent
+      dockerfile: Dockerfile
+    container_name: deployment-agent
+    environment:
+      PORT: 3200
+      SAAS_API_URL: http://saas-api:3000
+      ADMIN_EMAIL: admin@saas.local
+      ADMIN_PASSWORD: Admin@1234
+      POLL_INTERVAL_MS: 10000
+      DEPLOY_BASE_PATH: /opt/saas-instances
+      PLATFORM_MASTER_JWT_SECRET: saas_master
+      DOCKER_COMPOSE_COMMAND: docker compose
+    group_add:
+      - "137"  # host docker group GID — grants socket access
+    volumes:
+      - saas-instances-data:/opt/saas-instances
+      - /var/run/docker.sock:/var/run/docker.sock
+    ports:
+      - "3200:3200"
+    depends_on:
+      saas-api:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - saas-network
+
+volumes:
+  saas-mysql-data:
+  saas-instances-data:
+
+networks:
+  saas-network:
+    driver: bridge
